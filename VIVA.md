@@ -193,22 +193,15 @@ You cannot write `WHERE COUNT(...) > 1`, because the count does not exist yet wh
 
 ## 14. What a subquery is
 
-A subquery is a query inside another query. The inner query runs first and the outer query uses its result.
+A subquery is a query inside another query.
 
 ```sql
-SELECT m.name, c.category_name, m.quantity
-FROM medicines m
-INNER JOIN categories c ON c.category_id = m.category_id
-WHERE m.category_id = (
-  SELECT category_id
-  FROM medicines
-  GROUP BY category_id
-  ORDER BY COUNT(*) DESC, category_id ASC
-  LIMIT 1
-);
+SELECT name
+FROM medicines
+WHERE category_id = (SELECT category_id FROM categories WHERE category_name = 'Tablet');
 ```
 
-The inner query finds the category with the most medicines. If two categories are tied, the smaller `category_id` wins. The outer query lists medicines in that category. In the sample data that category is Tablet.
+The inner query looks up the Tablet category ID. The outer query reads the medicines in that category.
 
 ## 15. What a trigger is
 
@@ -274,28 +267,11 @@ The same rules are used on the dashboard, the medicine list, and the reports. Th
 
 ## 18. How dashboard counts are calculated
 
-`GET /api/dashboard` runs one `COUNT` / `SUM` query:
+`GET /api/dashboard` counts all rows with `COUNT(*)`. For expired and expiring-soon counts, it adds a `FILTER (WHERE ...)` to each count. A filtered count returns zero when no rows match.
 
-```sql
-SELECT
-  COUNT(*) AS totalMedicines,
-  COALESCE(SUM(CASE
-    WHEN date(expiry_date) < date('now', 'localtime') THEN 1
-    ELSE 0
-  END), 0) AS expiredMedicines,
-  COALESCE(SUM(CASE
-    WHEN date(expiry_date) >= date('now', 'localtime')
-     AND date(expiry_date) <= date('now', 'localtime', '+30 days') THEN 1
-    ELSE 0
-  END), 0) AS expiringSoon
-FROM medicines;
-```
+The attention list uses one `WHERE` condition to keep all dates on or before day 30. A `CASE` gives each returned row the expired or expiring-soon label.
 
-`CASE` returns 1 for a matching row and 0 otherwise. `SUM` adds those ones. `COALESCE` turns a null sum into 0 when the table is empty.
-
-The attention list is a second query. It uses `UNION` to stack expired rows and expiring-soon rows. Both `SELECT`s return `medicine_id`, `name`, `expiry_date`, and `status`, in that order. `UNION` requires the column lists to match.
-
-`MIN(expiry_date)` and `MAX(expiry_date)` are in `queries.sql`. They show the earliest and latest dates in the cabinet. They are not needed on the page.
+`MIN(expiry_date)` and `MAX(expiry_date)` in `queries.sql` show the earliest and latest dates.
 
 ## 19. How CRUD works
 
@@ -363,28 +339,17 @@ Run it from the project folder after the API has created the database:
 sqlite3 backend/data/medicines.db < database/queries.sql
 ```
 
-| No. | Topic | What the statement shows |
+| No. | Topic | What to look for |
 | --- | --- | --- |
-| 1 | CREATE TABLE | The real tables again, with `IF NOT EXISTS` |
-| 2 | SELECT | Id, name, quantity, expiry date |
-| 3 | WHERE | Only expired medicines |
-| 4 | LIKE | Names containing "vit" |
-| 5 | ORDER BY | Soonest expiry first |
-| 6 | AND / OR | The 30-day window, then expired or expiring soon |
-| 7 | INNER JOIN | Medicine plus category name |
-| 8 | COUNT() | Dashboard-style totals |
-| 9 | MIN() and MAX() | Earliest and latest expiry |
-| 10 | GROUP BY | Count per category |
-| 11 | HAVING | Categories with more than one medicine |
-| 12 | Subquery | Medicines in the largest category |
-| 13 | EXISTS | Categories that have at least one medicine |
-| 14 | UNION | Expired rows stacked with expiring-soon rows |
-| 15 | Log join | Trigger output, if a quantity has been edited |
-| 16 | INSERT, UPDATE, DELETE, trigger | Done inside `BEGIN TRANSACTION` ... `ROLLBACK` |
+| 1 | SELECT, ORDER BY | Medicines sorted by expiry date |
+| 2–3 | WHERE, LIKE, AND, BETWEEN | Expired name matches and the 30-day window |
+| 4 | JOIN | Each medicine with its category name |
+| 5 | COUNT, FILTER, MIN, MAX | Cabinet figures |
+| 6 | GROUP BY, HAVING | Categories with at least two medicines |
+| 7–9 | Subquery, EXISTS, UNION | Tablet lookup, matching categories, combined names |
+| 10 | INSERT, UPDATE, SELECT, DELETE, ROLLBACK | Demo row and the automatic 4 → 9 log |
 
-The rollback section adds a row named "Viva Demo Tablet", changes its quantity from 4 to 9, shows the log row the trigger wrote, deletes the medicine, and then undoes the whole transaction. After `ROLLBACK`, that demo medicine is gone. The trigger's log row is gone too, because it was inserted in the same transaction.
-
-Three failing statements are left as comments at the bottom: a negative quantity, an unknown category id, and deleting the Tablet category while medicines still use it. Uncomment one only when you want to see the error. A negative quantity hits `CHECK`. Category 999 hits the foreign key. Deleting Tablet hits `ON DELETE RESTRICT`.
+The last example uses the inserted row ID for each step. The transaction ends with `ROLLBACK`, so demo changes stay out of the saved cabinet.
 
 ## Backend files
 
@@ -452,13 +417,14 @@ Without it, SQLite would accept a bad `category_id` even though the foreign key 
 Categories with `COUNT(m.medicine_id) > 1`. It is in `queries.sql`.
 
 **13. What does the subquery return?**  
-The `category_id` that has the most medicines. The outer query lists those medicines.
+The ID for the Tablet category. The outer query lists medicines with that ID.
 
 **14. What does EXISTS check?**  
 It checks whether a category has at least one matching medicine. The outer query does not need the medicine columns, so the inner query selects the constant `1`.
 
-**15. Why UNION and not two separate pages for the attention list?**  
-Expired and expiring soon are two conditions, but the dashboard shows them as one list. `UNION` stacks two `SELECT` results that have the same columns.
+**15. What does UNION do in the SQL demo?**
+
+`UNION` combines out-of-stock and expired medicine names and removes duplicate names.
 
 **16. Does the trigger run when only the name changes?**  
 No. It is `AFTER UPDATE OF quantity`. It also refuses to log a quantity that did not change.
@@ -478,7 +444,7 @@ Email alerts and MySQL stored procedures are not implemented. SQLite has no stor
 ## Short demo order
 
 1. Start the backend, then the frontend.
-2. Open the dashboard and explain the three counts from the `SUM(CASE ...)` query.
+2. Open the dashboard and explain the three counts from the `COUNT(*) FILTER (WHERE ...)` query.
 3. Open Medicines and point at the category column. That value comes from the join, not from the medicines table alone.
 4. Search for `vitamin`, then filter Category to Tablet and Status to Expired.
 5. Edit one quantity. Open Reports and show the new log row. Open the trigger in `schema.sql`.

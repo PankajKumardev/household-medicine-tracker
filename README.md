@@ -4,7 +4,10 @@ Database Management Systems Lab mini project
 MCA 1st Semester  
 Jaypee Institute of Information Technology, Noida
 
-This file is written so we can explain the project in the viva. The short question bank is in `VIVA.md`. The SQL examples we can run live are in `database/queries.sql`.
+- [Project and code walkthrough](docs/Medicine-Tracker-Project-Guide.docx)
+- [DBMS topics and where they are used](DBMS_TOPICS.md)
+- [Team roles by feature](ROLES.md)
+- [Viva notes](VIVA.md) and [SQL examples to run](database/queries.sql)
 
 ## 1. What the project does
 
@@ -224,8 +227,8 @@ On screen, Safe is a green badge, Expiring soon is amber, and Expired is red.
 Question this page answers: which packs need a look?
 
 - The large teal number is expired count plus expiring-soon count.
-- The strip also shows total medicines, expiring soon, and expired. Those three numbers come from one `COUNT` / `SUM(CASE ...)` query.
-- The table under it is the same two groups stacked with `UNION`.
+- The strip also shows total medicines, expiring soon, and expired. Those three numbers come from one query using `COUNT(*)` and `COUNT(*) FILTER (WHERE ...)`.
+- The table under it is all medicines whose expiry dates are on or before day 30.
 - Add medicine opens the form. New rows use `user_id = 1`.
 
 ### Medicines (`/medicines`)
@@ -255,7 +258,7 @@ All routes are in `backend/server.js`. Values from the form go in as `?` placeho
 | `PUT /api/medicines/:id` | `UPDATE` (trigger may run) | Edit form |
 | `DELETE /api/medicines/:id` | `DELETE` | Delete dialog |
 | `GET /api/categories` | `SELECT` from categories | Dropdowns |
-| `GET /api/dashboard` | `COUNT`, `SUM(CASE)`, `UNION` | Cabinet page |
+| `GET /api/dashboard` | `COUNT`, `FILTER`, `CASE`, `WHERE` | Cabinet page |
 | `GET /api/reports/categories` | `JOIN`, `GROUP BY`, `COUNT` | Reports page |
 | `GET /api/logs` | `JOIN` of log and medicine | Reports page |
 
@@ -267,15 +270,15 @@ The API rejects a missing name, a category id that is not in `categories`, a qua
 | --- | --- |
 | `CREATE TABLE`, primary key, foreign key, `UNIQUE`, `NOT NULL`, `CHECK` | `database/schema.sql` |
 | `INSERT`, `UPDATE`, `DELETE` | Add, edit, delete. Also the rollback section of `queries.sql` |
-| `SELECT`, `WHERE`, `AND`, `OR`, `LIKE`, `ORDER BY` | Medicine list. Examples in `queries.sql` |
+| `SELECT`, `WHERE`, `AND`, `BETWEEN`, `LIKE`, `ORDER BY` | Medicine list. Examples in `queries.sql` |
 | `INNER JOIN` | Every medicine list. Category name comes from `categories` |
-| `COUNT`, `SUM(CASE)` | Cabinet totals |
+| `COUNT`, `FILTER` | Cabinet totals |
 | `MIN`, `MAX` | `queries.sql` (earliest and latest expiry) |
 | `GROUP BY` | Reports, By category |
 | `HAVING` | `queries.sql` only. Categories with more than one medicine. Not a separate page |
-| Subquery | `queries.sql`. Medicines in the category that has the most rows |
+| Subquery | `queries.sql`. Medicines in the Tablet category |
 | `EXISTS` | `queries.sql`. Categories that have at least one medicine |
-| `UNION` | Cabinet attention list. Expired rows stacked with expiring-soon rows |
+| `UNION` | `queries.sql`. Combines out-of-stock and expired medicine names |
 | Trigger, `OLD`, `NEW` | Edit a quantity, then Reports |
 
 `HAVING` is not the same as `WHERE`. `WHERE` filters rows before they are grouped. `HAVING` filters groups after `COUNT` has been calculated.
@@ -315,7 +318,7 @@ On startup `backend/db.js`:
 1. Say the aim: household medicines, expired and due within 30 days.
 2. Draw the three boxes: browser, Express, SQLite file.
 3. Name the four tables and the three one-to-many links.
-4. Open the Cabinet page and point at the counts. Say they come from `COUNT` and `SUM(CASE)`.
+4. Open the Cabinet page and point at the counts. Say they come from `COUNT(*)` and `COUNT(*) FILTER (WHERE ...)`.
 5. Open Medicines. Point at the category column and say it is an `INNER JOIN`.
 6. Change one quantity. Open Reports and show the new log row. Then show the trigger and explain `OLD` and `NEW`.
 7. If asked for raw SQL, run:

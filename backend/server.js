@@ -18,6 +18,19 @@ app.use(
 );
 app.use(express.json());
 
+// Keep the expiry rules in one place for the list and the dashboard.
+const today = "date('now', 'localtime')";
+const inThirtyDays = "date('now', 'localtime', '+30 days')";
+const expired = `date(m.expiry_date) < ${today}`;
+const expiringSoon = `date(m.expiry_date) BETWEEN ${today} AND ${inThirtyDays}`;
+const safe = `date(m.expiry_date) > ${inThirtyDays}`;
+
+const expiryStatus = `CASE
+  WHEN ${expired} THEN 'expired'
+  WHEN ${expiringSoon} THEN 'expiring_soon'
+  ELSE 'safe'
+END`;
+
 const medicineSelect = `
   SELECT
     m.medicine_id,
@@ -27,11 +40,7 @@ const medicineSelect = `
     c.category_name,
     m.quantity,
     m.expiry_date,
-    CASE
-      WHEN date(m.expiry_date) < date('now', 'localtime') THEN 'expired'
-      WHEN date(m.expiry_date) <= date('now', 'localtime', '+30 days') THEN 'expiring_soon'
-      ELSE 'safe'
-    END AS status
+    ${expiryStatus} AS status
   FROM medicines m
   INNER JOIN categories c ON c.category_id = m.category_id
 `;
@@ -154,13 +163,11 @@ app.get("/api/medicines", (req, res) => {
     const status = req.query.status;
     if (status && status !== "all") {
       if (status === "expired") {
-        conditions.push("date(m.expiry_date) < date('now', 'localtime')");
+        conditions.push(expired);
       } else if (status === "expiring_soon") {
-        conditions.push(
-          "date(m.expiry_date) >= date('now', 'localtime') AND date(m.expiry_date) <= date('now', 'localtime', '+30 days')"
-        );
+        conditions.push(expiringSoon);
       } else if (status === "safe") {
-        conditions.push("date(m.expiry_date) > date('now', 'localtime', '+30 days')");
+        conditions.push(safe);
       } else {
         return res.status(400).json({ error: "Invalid status. Use expired, expiring_soon, or safe." });
       }
@@ -298,31 +305,19 @@ app.get("/api/dashboard", (req, res) => {
       .prepare(
         `SELECT
            COUNT(*) AS totalMedicines,
-           COALESCE(SUM(CASE
-             WHEN date(expiry_date) < date('now', 'localtime') THEN 1
-             ELSE 0
-           END), 0) AS expiredMedicines,
-           COALESCE(SUM(CASE
-             WHEN date(expiry_date) >= date('now', 'localtime')
-              AND date(expiry_date) <= date('now', 'localtime', '+30 days') THEN 1
-             ELSE 0
-           END), 0) AS expiringSoon
-         FROM medicines`
+           COUNT(*) FILTER (WHERE ${expired}) AS expiredMedicines,
+           COUNT(*) FILTER (WHERE ${expiringSoon}) AS expiringSoon
+         FROM medicines m`
       )
       .get();
 
-    // UNION stacks two compatible SELECT results into the attention list.
+    // One WHERE clause covers expired medicines and those due within 30 days.
     const attention = db
       .prepare(
-        `SELECT m.medicine_id, m.name, m.expiry_date, 'expired' AS status
+        `SELECT m.medicine_id, m.name, m.expiry_date, ${expiryStatus} AS status
          FROM medicines m
-         WHERE date(m.expiry_date) < date('now', 'localtime')
-         UNION
-         SELECT m.medicine_id, m.name, m.expiry_date, 'expiring_soon' AS status
-         FROM medicines m
-         WHERE date(m.expiry_date) >= date('now', 'localtime')
-           AND date(m.expiry_date) <= date('now', 'localtime', '+30 days')
-         ORDER BY expiry_date ASC, name COLLATE NOCASE ASC`
+         WHERE date(m.expiry_date) <= ${inThirtyDays}
+         ORDER BY m.expiry_date, m.name COLLATE NOCASE`
       )
       .all();
 
