@@ -1,11 +1,10 @@
 const express = require("express");
 const cors = require("cors");
-const db = require("./db");
+const queries = require("./queries");
 
 const app = express();
 const PORT = 5000;
 
-// 3000 is the normal Next.js address. 3001 is allowed when 3000 is already taken.
 app.use(
   cors({
     origin: [
@@ -17,33 +16,6 @@ app.use(
   })
 );
 app.use(express.json());
-
-// Keep the expiry rules in one place for the list and the dashboard.
-const today = "date('now', 'localtime')";
-const inThirtyDays = "date('now', 'localtime', '+30 days')";
-const expired = `date(m.expiry_date) < ${today}`;
-const expiringSoon = `date(m.expiry_date) BETWEEN ${today} AND ${inThirtyDays}`;
-const safe = `date(m.expiry_date) > ${inThirtyDays}`;
-
-const expiryStatus = `CASE
-  WHEN ${expired} THEN 'expired'
-  WHEN ${expiringSoon} THEN 'expiring_soon'
-  ELSE 'safe'
-END`;
-
-const medicineSelect = `
-  SELECT
-    m.medicine_id,
-    m.user_id,
-    m.category_id,
-    m.name,
-    c.category_name,
-    m.quantity,
-    m.expiry_date,
-    ${expiryStatus} AS status
-  FROM medicines m
-  INNER JOIN categories c ON c.category_id = m.category_id
-`;
 
 function isIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -60,19 +32,6 @@ function isIsoDate(value) {
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day
   );
-}
-
-function likePattern(search) {
-  const escaped = search.replace(/[\\%_]/g, (character) => `\\${character}`);
-  return `%${escaped}%`;
-}
-
-function sortClause(sort) {
-  if (sort === "expiry_desc") {
-    return "m.expiry_date DESC, m.name COLLATE NOCASE ASC";
-  }
-
-  return "m.expiry_date ASC, m.name COLLATE NOCASE ASC";
 }
 
 function readId(value) {
@@ -136,248 +95,87 @@ function readMedicineInput(body) {
   };
 }
 
-function getMedicineById(id) {
-  return db.prepare(`${medicineSelect} WHERE m.medicine_id = ?`).get(id);
-}
-
 app.get("/api/medicines", (req, res) => {
-  try {
-    const conditions = [];
-    const params = [];
-    const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  const { status, sort } = req.query;
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  let categoryId;
 
-    if (search) {
-      conditions.push("m.name LIKE ? ESCAPE '\\'");
-      params.push(likePattern(search));
+  if (req.query.category && req.query.category !== "all") {
+    categoryId = readId(req.query.category);
+    if (!categoryId) {
+      return res.status(400).json({ error: "Invalid category ID." });
     }
-
-    if (req.query.category && req.query.category !== "all") {
-      const categoryId = Number(req.query.category);
-      if (!Number.isInteger(categoryId) || categoryId <= 0) {
-        return res.status(400).json({ error: "Invalid category ID." });
-      }
-      conditions.push("m.category_id = ?");
-      params.push(categoryId);
-    }
-
-    const status = req.query.status;
-    if (status && status !== "all") {
-      if (status === "expired") {
-        conditions.push(expired);
-      } else if (status === "expiring_soon") {
-        conditions.push(expiringSoon);
-      } else if (status === "safe") {
-        conditions.push(safe);
-      } else {
-        return res.status(400).json({ error: "Invalid status. Use expired, expiring_soon, or safe." });
-      }
-    }
-
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const sql = `${medicineSelect} ${where} ORDER BY ${sortClause(req.query.sort)}`;
-    const medicines = db.prepare(sql).all(...params);
-
-    res.json(medicines);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
   }
+
+  const validStatuses = ["all", "expired", "expiring_soon", "safe"];
+  if (status && !validStatuses.includes(status)) {
+    return res.status(400).json({ error: "Invalid status. Use expired, expiring_soon, or safe." });
+  }
+
+  res.json(queries.getMedicines({ search, categoryId, status, sort }));
 });
 
 app.post("/api/medicines", (req, res) => {
-  try {
-    const parsed = readMedicineInput(req.body);
-    if (parsed.error) {
-      return res.status(400).json({ error: parsed.error });
-    }
-
-    const category = db
-      .prepare("SELECT category_id FROM categories WHERE category_id = ?")
-      .get(parsed.value.categoryId);
-
-    if (!category) {
-      return res.status(400).json({ error: "Invalid category ID." });
-    }
-
-    const result = db
-      .prepare(
-        `INSERT INTO medicines (user_id, category_id, name, quantity, expiry_date)
-         VALUES (1, ?, ?, ?, ?)`
-      )
-      .run(
-        parsed.value.categoryId,
-        parsed.value.name,
-        parsed.value.quantity,
-        parsed.value.expiryDate
-      );
-
-    const medicine = getMedicineById(Number(result.lastInsertRowid));
-    res.status(201).json(medicine);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
+  const { value, error } = readMedicineInput(req.body);
+  if (error) {
+    return res.status(400).json({ error });
   }
+  if (!queries.categoryExists(value.categoryId)) {
+    return res.status(400).json({ error: "Invalid category ID." });
+  }
+
+  res.status(201).json(queries.addMedicine(value));
 });
 
 app.put("/api/medicines/:id", (req, res) => {
-  try {
-    const id = readId(req.params.id);
-    if (!id) {
-      return res.status(400).json({ error: "Invalid medicine id." });
-    }
-
-    const parsed = readMedicineInput(req.body);
-    if (parsed.error) {
-      return res.status(400).json({ error: parsed.error });
-    }
-
-    const existing = db.prepare("SELECT medicine_id FROM medicines WHERE medicine_id = ?").get(id);
-    if (!existing) {
-      return res.status(404).json({ error: "Medicine not found." });
-    }
-
-    const category = db
-      .prepare("SELECT category_id FROM categories WHERE category_id = ?")
-      .get(parsed.value.categoryId);
-
-    if (!category) {
-      return res.status(400).json({ error: "Invalid category ID." });
-    }
-
-    db.prepare(
-      `UPDATE medicines
-       SET category_id = ?, name = ?, quantity = ?, expiry_date = ?
-       WHERE medicine_id = ?`
-    ).run(
-      parsed.value.categoryId,
-      parsed.value.name,
-      parsed.value.quantity,
-      parsed.value.expiryDate,
-      id
-    );
-
-    res.json(getMedicineById(id));
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
+  const id = readId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: "Invalid medicine id." });
   }
+
+  const { value, error } = readMedicineInput(req.body);
+  if (error) {
+    return res.status(400).json({ error });
+  }
+  if (!queries.medicineExists(id)) {
+    return res.status(404).json({ error: "Medicine not found." });
+  }
+  if (!queries.categoryExists(value.categoryId)) {
+    return res.status(400).json({ error: "Invalid category ID." });
+  }
+
+  res.json(queries.updateMedicine(id, value));
 });
 
 app.delete("/api/medicines/:id", (req, res) => {
-  try {
-    const id = readId(req.params.id);
-    if (!id) {
-      return res.status(400).json({ error: "Invalid medicine id." });
-    }
-
-    const result = db.prepare("DELETE FROM medicines WHERE medicine_id = ?").run(id);
-    if (result.changes === 0) {
-      return res.status(404).json({ error: "Medicine not found." });
-    }
-
-    res.json({ message: "Medicine deleted." });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
+  const id = readId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: "Invalid medicine id." });
   }
+  if (!queries.deleteMedicine(id)) {
+    return res.status(404).json({ error: "Medicine not found." });
+  }
+
+  res.json({ message: "Medicine deleted." });
 });
 
 app.get("/api/categories", (req, res) => {
-  try {
-    const categories = db
-      .prepare(
-        `SELECT category_id, category_name
-         FROM categories
-         ORDER BY category_id`
-      )
-      .all();
-
-    res.json(categories);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
-  }
+  res.json(queries.getCategories());
 });
 
 app.get("/api/dashboard", (req, res) => {
-  try {
-    const counts = db
-      .prepare(
-        `SELECT
-           COUNT(*) AS totalMedicines,
-           COUNT(*) FILTER (WHERE ${expired}) AS expiredMedicines,
-           COUNT(*) FILTER (WHERE ${expiringSoon}) AS expiringSoon
-         FROM medicines m`
-      )
-      .get();
-
-    // One WHERE clause covers expired medicines and those due within 30 days.
-    const attention = db
-      .prepare(
-        `SELECT m.medicine_id, m.name, m.expiry_date, ${expiryStatus} AS status
-         FROM medicines m
-         WHERE date(m.expiry_date) <= ${inThirtyDays}
-         ORDER BY m.expiry_date, m.name COLLATE NOCASE`
-      )
-      .all();
-
-    res.json({
-      totalMedicines: counts.totalMedicines,
-      expiredMedicines: counts.expiredMedicines,
-      expiringSoon: counts.expiringSoon,
-      attention,
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
-  }
+  res.json(queries.getDashboard());
 });
 
 app.get("/api/reports/categories", (req, res) => {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT
-           c.category_name,
-           COUNT(m.medicine_id) AS total_medicines
-         FROM medicines m
-         INNER JOIN categories c ON c.category_id = m.category_id
-         GROUP BY c.category_id, c.category_name
-         ORDER BY c.category_name`
-      )
-      .all();
-
-    res.json(rows);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
-  }
+  res.json(queries.getCategoryReport());
 });
 
 app.get("/api/logs", (req, res) => {
-  try {
-    const logs = db
-      .prepare(
-        `SELECT
-           l.log_id,
-           l.medicine_id,
-           m.name AS medicine_name,
-           l.old_quantity,
-           l.new_quantity,
-           l.changed_at
-         FROM medicine_log l
-         INNER JOIN medicines m ON m.medicine_id = l.medicine_id
-         ORDER BY l.log_id DESC`
-      )
-      .all();
-
-    res.json(logs);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Database error." });
-  }
+  res.json(queries.getLogs());
 });
 
+// Express sends errors thrown by these synchronous routes here.
 app.use((error, req, res, next) => {
   void next;
 
@@ -390,7 +188,7 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  const foreignKeys = db.pragma("foreign_keys", { simple: true });
+  const foreignKeys = queries.foreignKeySetting();
   console.log(`Medicine Tracker API running at http://localhost:${PORT}`);
   console.log(`SQLite foreign_keys = ${foreignKeys}`);
 });

@@ -1,12 +1,6 @@
--- Household Medicine Expiry Tracker
--- SQLite schema for the DBMS lab.
--- The Express app runs this file on startup.
--- Foreign keys are also enabled in backend/db.js with PRAGMA foreign_keys = ON.
-
 PRAGMA foreign_keys = ON;
 
 -- One household user. Medicines point at this row.
--- There is no login. The table exists to show a one-to-many relationship.
 CREATE TABLE IF NOT EXISTS users (
   user_id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
@@ -32,8 +26,6 @@ CREATE TABLE IF NOT EXISTS medicines (
   CHECK (quantity >= 0)
 );
 
--- Written automatically by the quantity trigger below.
--- Deleting a medicine also deletes its logs (ON DELETE CASCADE).
 CREATE TABLE IF NOT EXISTS medicine_log (
   log_id INTEGER PRIMARY KEY,
   medicine_id INTEGER NOT NULL,
@@ -43,9 +35,7 @@ CREATE TABLE IF NOT EXISTS medicine_log (
   FOREIGN KEY (medicine_id) REFERENCES medicines (medicine_id) ON DELETE CASCADE
 );
 
--- AFTER UPDATE OF quantity runs only when the UPDATE statement sets quantity.
--- WHEN skips the insert if the number did not actually change.
--- OLD is the row before the update. NEW is the row after the update.
+
 CREATE TRIGGER IF NOT EXISTS log_quantity_change
 AFTER UPDATE OF quantity ON medicines
 FOR EACH ROW

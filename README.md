@@ -15,7 +15,7 @@ The application stores the medicines kept at home and shows which packs are alre
 
 A user can:
 
-- see totals on the Cabinet page
+- open the site, then see totals on the Cabinet page
 - add, edit, and delete a medicine
 - search by name
 - filter by category and expiry status
@@ -222,7 +222,9 @@ On screen, Safe is a green badge, Expiring soon is amber, and Expired is red.
 
 ## 9. The three pages
 
-### Cabinet (`/`)
+The first screen is a short landing page. Open cabinet goes to the working app.
+
+### Cabinet (`/cabinet`)
 
 Question this page answers: which packs need a look?
 

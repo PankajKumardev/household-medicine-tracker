@@ -13,7 +13,6 @@ if (!fs.existsSync(dataDir)) {
 
 const db = new Database(dbPath);
 
-// SQLite ignores FOREIGN KEY rules unless this is turned on for the connection.
 db.pragma("foreign_keys = ON");
 
 db.exec(fs.readFileSync(schemaPath, "utf8"));

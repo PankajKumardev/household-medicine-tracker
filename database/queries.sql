@@ -1,5 +1,3 @@
--- Run with sqlite3 after the app creates the database:
--- sqlite3 backend/data/medicines.db < database/queries.sql
 .bail on
 .headers on
 .mode column
@@ -48,34 +46,4 @@ ORDER BY c.category_name;
 SELECT name
 FROM medicines
 WHERE category_id = (SELECT category_id FROM categories WHERE category_name = 'Tablet');
-
--- 8. EXISTS asks whether a matching medicine is present.
-SELECT c.category_name
-FROM categories AS c
-WHERE EXISTS (SELECT 1 FROM medicines AS m WHERE m.category_id = c.category_id);
-
--- 9. UNION combines out-of-stock and expired medicine names.
-SELECT name FROM medicines WHERE quantity = 0
-UNION
-SELECT name FROM medicines WHERE date(expiry_date) < date('now', 'localtime');
-
--- 10. Create, update, read the trigger log, and delete in one transaction.
-BEGIN;
-
-INSERT INTO medicines (user_id, category_id, name, quantity, expiry_date)
-VALUES (1, 1, 'Viva Demo Tablet', 4, date('now', 'localtime', '+10 days'));
-
--- Keep targeting the row we just inserted, even if a name is shared.
-UPDATE medicines
-SET quantity = 9
-WHERE medicine_id = last_insert_rowid();
-
-SELECT old_quantity, new_quantity, changed_at
-FROM medicine_log
-WHERE medicine_id = last_insert_rowid();
-
-DELETE FROM medicines
-WHERE medicine_id = last_insert_rowid();
-
--- Undo all changes from this demonstration.
-ROLLBACK;
+ 

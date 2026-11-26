@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { cn } from "@/lib/utils";
 
 const links = [
-  { href: "/", label: "Cabinet", icon: LayoutDashboard },
+  { href: "/cabinet", label: "Cabinet", icon: LayoutDashboard },
   { href: "/medicines", label: "Medicines", icon: Pill },
   { href: "/reports", label: "Reports", icon: ClipboardList },
 ];
@@ -56,6 +56,10 @@ function NavLinks({ pathname }: { pathname: string }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
+  if (pathname === "/") {
+    return <>{children}</>;
+  }
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -67,10 +71,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <NavLinks pathname={pathname} />
-        <div className="bottom">
-          <p>DBMS Lab, MCA</p>
-          <p>JIIT Noida</p>
-        </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
